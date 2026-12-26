@@ -1,76 +1,15 @@
-# Stremio libtorrent playback fix
+# Stremio playback fixes
 
-An experimental fork of
-[`stremio-native/stream-server`](https://github.com/stremio-native/stream-server)
-for torrents that download quickly but make Stremio wait far too long before
-starting playback.
+Two streaming backend options for Stremio Enhanced on Linux. Both prioritize the data needed to start playback when a torrent is already downloading.
 
-## The problem
+- **JavaScript fallback** - Patch the built-in `server.js` if you use Stremio Enhanced’s default streaming server. [Download the 4.25.2 patch](https://github.com/Minnona/stremio-libtorrent-playback-fix/releases/tag/v4.25.2-serverjs.1).
+- **libtorrent backend** - Run a separate Rust streaming server with playback-first scheduling. [Download the Linux x86-64 build](https://github.com/Minnona/stremio-libtorrent-playback-fix/releases/tag/v0.1.8-playback.1) or [browse the source and build instructions](https://github.com/Minnona/stremio-libtorrent-playback-fix/tree/libtorrent-source#build-from-source).
 
-On fast swarms, libtorrent could fill peer request queues with unrelated pieces
-before HLS selected the beginning and metadata pieces needed for playback. The
-torrent would continue downloading at full speed, yet Stremio could remain on
-the loading screen until a large part of the file was complete.
+## Install the JavaScript patch
 
-This does **not** turn a slow or poorly seeded torrent into a fast one. It fixes
-the case where bandwidth is available but playback-critical pieces are stuck
-behind bulk downloading.
+The patch is for the official **4.25.2** bundle. It updates the FFmpeg 9 transcode flag, queues HLS requests during seeks, keeps recent segments cached, and tunes torrent read-ahead and peer requests.
 
-## Changes in this fork
-
-- Newly resolved magnets begin with all files paused until the requested file is
-  selected.
-- The complete active playback window uses libtorrent priority `7` with ordered
-  deadlines.
-- Per-peer request queues are reduced from `1500` to `250`, and the target queue
-  time from 3 seconds to 1 second.
-- Whole-piece and adjacent-piece preferences are disabled so urgent blocks can
-  preempt bulk work.
-- Linux builds support system libtorrent 2.1 without relying on its private
-  `aux::from_hex` function.
-- `STREAM_SERVER_HTTP_PORT` and `STREAM_SERVER_DISABLE_HTTPS` can configure a
-  localhost-only Stremio integration.
-- Restores Stremio Enhanced's local **Play in MPV** device and launch endpoint
-  when MPV is installed at `/usr/bin/mpv` or `/usr/local/bin/mpv`, while keeping
-  the user's normal `~/.config/mpv` configuration and scripts.
-
-The queue values are intentionally conservative. More testing across different
-connections and swarms is welcome.
-
-## Linux binary
-
-The release binary is for x86-64 Linux and dynamically links against
-`libtorrent-rasterbar.so.2.1`. FFmpeg and FFprobe must also be installed.
-
-```bash
-chmod +x stream-server-linux-x86_64-libtorrent-2.1
-STREAM_SERVER_HTTP_PORT=11470 STREAM_SERVER_DISABLE_HTTPS=1 \
-  ./stream-server-linux-x86_64-libtorrent-2.1 --no-tray
-```
-
-It is intended as a replacement backend for users already running Stream Server
-with Stremio. Fully stop the existing backend before replacing it, and keep a
-backup of the old executable. Set `STREAM_SERVER_MPV_PATH` if MPV is installed
-somewhere other than `/usr/bin/mpv` or `/usr/local/bin/mpv`.
-
-## Build from source
-
-Install Rust, Boost, libtorrent-rasterbar 2.1, FFmpeg, and pkg-config, then run:
-
-```bash
-cargo build --release --features libtorrent --no-default-features -p server
-```
-
-The resulting executable is `target/release/server`.
-
-## Stremio Enhanced JavaScript fallback
-
-The [4.25.2 patch](patches/server-js-4.25.2.patch) is for the separate
-`server.js` backend. It fixes FFmpeg 9 transcoding, queues HLS requests
-during seeks, keeps a rolling segment cache, and carries over torrent
-playback tuning while keeping upstream's µTP retry logic.
-
-From the repository root, download and patch a fresh copy.
+Clone this repo and run the following from its root:
 
 ```bash
 curl -fL https://dl.strem.io/server/v4.25.2/desktop/server.js -o server.js &&
@@ -79,19 +18,20 @@ curl -fL https://dl.strem.io/server/v4.25.2/desktop/server.js -o server.js &&
   node --check server.js
 ```
 
-Quit Stremio Enhanced and back up your existing `server.js` and `version.txt`.
-Place the patched file in `${XDG_CONFIG_HOME:-$HOME/.config}/stremio-enhanced/streamingserver/`
-and set `version.txt` there to `v4.25.2`. Start Stremio Enhanced with its
-JavaScript backend enabled.
+Quit Stremio Enhanced and back up your existing `server.js` and `version.txt`. Copy the patched file to `${XDG_CONFIG_HOME:-$HOME/.config}/stremio-enhanced/streamingserver/` and set `version.txt` in that directory to `v4.25.2`. Start Stremio Enhanced normally. Keep the backup so you can restore both files if needed.
 
-## Status
+## Run the libtorrent backend
 
-The build was tested on Linux with libtorrent 2.1.1. It compiled successfully,
-started on an isolated port, passed its heartbeat check, and improved the
-reported real-world playback case. It remains an unofficial experimental fork,
-not an official Stremio release.
+The release build needs x86-64 Linux, `libtorrent-rasterbar.so.2.1`, FFmpeg, and FFprobe. Download the asset named `stream-server-linux-x86_64-libtorrent-2.1` from the linked release. Stop any streaming server using port 11470, then run:
 
-## Credits and license
+```bash
+chmod +x stream-server-linux-x86_64-libtorrent-2.1
+STREAM_SERVER_HTTP_PORT=11470 STREAM_SERVER_DISABLE_HTTPS=1 \
+  ./stream-server-linux-x86_64-libtorrent-2.1 --no-tray
+```
 
-Based on the MIT-licensed Stream Server project by its original contributors.
-The original Git history and [`LICENSE`](LICENSE) are retained.
+Start Stremio Enhanced with `--no-stremio-server` to use the replacement server at `http://127.0.0.1:11470`. For the MPV integration and subsequent fixes, build from the [libtorrent source branch](https://github.com/Minnona/stremio-libtorrent-playback-fix/tree/libtorrent-source#build-from-source).
+
+## Credits
+
+The libtorrent backend is based on [Stream Server](https://github.com/stremio-native/stream-server), by perpetus and contributors. See the [MIT license](LICENSE). The JavaScript patch applies to Stremio’s separately distributed server bundle.
