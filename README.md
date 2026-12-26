@@ -63,6 +63,27 @@ cargo build --release --features libtorrent --no-default-features -p server
 
 The resulting executable is `target/release/server`.
 
+## Stremio Enhanced JavaScript fallback
+
+The [4.25.2 patch](patches/server-js-4.25.2.patch) is for the separate
+`server.js` backend. It fixes FFmpeg 9 transcoding, queues HLS requests
+during seeks, keeps a rolling segment cache, and carries over torrent
+playback tuning while keeping upstream's µTP retry logic.
+
+From the repository root, download and patch a fresh copy.
+
+```bash
+curl -fL https://dl.strem.io/server/v4.25.2/desktop/server.js -o server.js &&
+  printf '%s\n' '325d8c9c570394f233e34863ace6ef85c52cbe077cda4e762141e6c8b7325bdc  server.js' | sha256sum -c - &&
+  patch --fuzz=0 -p1 < patches/server-js-4.25.2.patch &&
+  node --check server.js
+```
+
+Quit Stremio Enhanced and back up your existing `server.js` and `version.txt`.
+Place the patched file in `${XDG_CONFIG_HOME:-$HOME/.config}/stremio-enhanced/streamingserver/`
+and set `version.txt` there to `v4.25.2`. Start Stremio Enhanced with its
+JavaScript backend enabled.
+
 ## Status
 
 The build was tested on Linux with libtorrent 2.1.1. It compiled successfully,

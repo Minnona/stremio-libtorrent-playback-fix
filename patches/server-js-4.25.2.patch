@@ -1,0 +1,102 @@
+--- a/server.js
++++ b/server.js
+@@ -17331,7 +17331,8 @@
+     function prewarmStream(hash, idx) {
+         var e = getEngine(hash);
+         e && e.ready((function() {
+-            e.files[idx].select();
++            var torrentFile = e.torrent && e.torrent.files[idx];
++            torrentFile && torrentFile.__cacheEvents || e.files[idx].select();
+         }));
+     }
+     function notFound(message) {
+@@ -47605,8 +47606,8 @@
+         }, enginefs.getDefaults = function(ih) {
+             var MAX_CONNECTIONS = isPositiveInteger(settings.btMaxConnections) ? settings.btMaxConnections : 35, HANDSHAKE_TIMEOUT = isPositiveInteger(settings.btHandshakeTimeout) ? settings.btHandshakeTimeout : 2e4, REQUEST_TIMEOUT = isPositiveInteger(settings.btRequestTimeout) ? settings.btRequestTimeout : 4e3, DOWNLOAD_SPEED_LIMIT = isPositiveInteger(settings.btDownloadSpeedSoftLimit) ? settings.btDownloadSpeedSoftLimit : 1677721.6, DOWNLOAD_SPEED_HARD_LIMIT = isPositiveInteger(settings.btDownloadSpeedHardLimit) ? settings.btDownloadSpeedHardLimit : 2621440, MIN_PEERS_FOR_STABLE = isPositiveInteger(settings.btMinPeersForStable) ? settings.btMinPeersForStable : 5, defaults = {
+                 peerSearch: {
+-                    min: 40,
+-                    max: 150,
++                    min: 80,
++                    max: 500,
+                     sources: defaultTrackers.concat([ `dht:${ih}` ])
+                 },
+                 dht: !1,
+@@ -75548,7 +75549,7 @@
+                 var unchoked = wires.filter((function(peer) {
+                     return !peer.peerChoking;
+                 })).length, normalRange = 1 - Math.max(0, Math.min(1, (unchoked - 1) / 29));
+-                return Math.round(45 * Math.pow(normalRange, 4) + 5);
++                return Math.round(96 * Math.pow(normalRange, 2) + 16);
+             }, shufflePriority = function(i) {
+                 for (var last = i, j = i; j < engine.selection.length && engine.selection[j].priority; j++) last = j;
+                 engine.selection.splice(last, 0, engine.selection.splice(i, 1)[0]);
+@@ -75586,12 +75587,12 @@
+                 })), engine.selection.length && wire.interested();
+                 var id, onchoketimeout = function() {
+                     if (swarm.queued > 2 * (swarm.size - swarm.wires.length) && wire.amInterested) return wire.destroy();
+-                    id = setTimeout(onchoketimeout, 5e3);
++                    id = setTimeout(onchoketimeout, 15e3);
+                 };
+                 wire.on("close", (function() {
+                     clearTimeout(id);
+                 })), wire.on("choke", (function() {
+-                    clearTimeout(id), id = setTimeout(onchoketimeout, 5e3);
++                    clearTimeout(id), id = setTimeout(onchoketimeout, 15e3);
+                 })), wire.on("unchoke", (function() {
+                     clearTimeout(id);
+                 }));
+@@ -75611,7 +75612,7 @@
+                         wire.isSeeder = !0;
+                     }
+                 };
+-                wire.on("bitfield", checkseeder), wire.on("have", checkseeder), checkseeder(), id = setTimeout(onchoketimeout, 5e3);
++                wire.on("bitfield", checkseeder), wire.on("have", checkseeder), checkseeder(), id = setTimeout(onchoketimeout, 15e3);
+             }, rechokeSort = function(a, b) {
+                 return a.downSpeed != b.downSpeed ? a.downSpeed > b.downSpeed ? -1 : 1 : a.upSpeed != b.upSpeed ? a.upSpeed > b.upSpeed ? -1 : 1 : a.wasChoked != b.wasChoked ? a.wasChoked ? 1 : -1 : a.salt - b.salt;
+             };
+@@ -78120,7 +78121,7 @@
+         this.length = opts.end - opts.start + 1, this.startPiece = offset / pieceLength | 0, 
+         this.endPiece = (opts.end + file.offset) / pieceLength | 0, this.bufferPieces = engine.buffer ? engine.buffer / pieceLength | 0 : null, 
+         this._destroyed = !1, this._engine = engine, this._piece = this.startPiece, this._missing = this.length, 
+-        this._critical = 0 | Math.min(1048576 / pieceLength, 4), this._readpipe = new bagpipe(2), 
++        this._critical = Math.max(1, Math.min(Math.ceil(4194304 / pieceLength), 8)), this._readpipe = new bagpipe(2), 
+         this._offset = offset - this.startPiece * pieceLength, this.selection = engine.select(this.startPiece, this.endPiece, !opts.hasOwnProperty("priority") || opts.priority, this.notify.bind(this)), 
+         this.bufferPieces && (this.selection.selectTo = Math.min(this.endPiece, this._piece + this.bufferPieces), 
+         this.selection.readFrom = this._piece), debug("open file stream with selection %s:%s ", +this.startPiece, this.endPiece);
+@@ -84027,13 +84028,16 @@
+             if (await init(), !mediaSegments.has(targetSequenceNumber)) throw new Error("Sequence number out of range");
+             const targetMediaSegment = mediaSegments.get(targetSequenceNumber);
+             if (null === targetMediaSegment.buffer || targetMediaSegment.extraSegments.some((({buffer: buffer}) => null === buffer))) {
+-                targetSequenceNumber !== sequenceNumber && (convertMutex.cancel(), stop());
+                 const release = await convertMutex.acquire();
+-                if (null !== targetMediaSegment.buffer) return release(), debug(`mediaSegment:buffered:${targetSequenceNumber}`), 
++                if (null !== targetMediaSegment.buffer && !targetMediaSegment.extraSegments.some((({buffer: buffer}) => null === buffer))) return release(), debug(`mediaSegment:buffered:${targetSequenceNumber}`), 
+                 Buffer.concat([ targetMediaSegment.buffer ].concat("video" === stream.track ? targetMediaSegment.extraSegments.map((({buffer: buffer}) => buffer)) : []));
+-                "video" !== stream.track && "audio" !== stream.track && targetSequenceNumber === sequenceNumber || clear();
++                if ("video" === stream.track || "audio" === stream.track) {
++                    const minSequenceNumber = targetSequenceNumber - 12;
++                    for (const [mediaSegmentSequenceNumber, mediaSegment] of mediaSegments.entries()) mediaSegmentSequenceNumber < minSequenceNumber && (mediaSegment.buffer = null,
++                    mediaSegment.extraSegments.forEach((extraSegment => extraSegment.buffer = null)));
++                } else targetSequenceNumber !== sequenceNumber && clear();
+                 try {
+-                    targetSequenceNumber !== sequenceNumber && await seek(targetSequenceNumber);
++                    targetSequenceNumber !== sequenceNumber && (stop(), await seek(targetSequenceNumber));
+                     try {
+                         await readOutputSegment(targetSequenceNumber);
+                     } catch (error) {
+@@ -85105,7 +85109,7 @@
+             return filters.unshift(`setparams=color_primaries=${accelConfig.colorSpace}:color_trc=${accelConfig.colorSpace}:colorspace=${accelConfig.colorSpace}`), 
+             filters.filter((v => null !== v));
+         })());
+-        return options.args = [ ...(options.video || {}).transcode && accelConfig.inputArgs ? accelConfig.inputArgs : [], "-fflags", "+genpts", "-noaccurate_seek", "-seek_timestamp", "1", "-copyts", ...options.format && options.format.name.includes("matroska") ? [ "-seek2any", "1" ] : [], ..."number" == typeof options.time ? [ "-ss", options.time ] : [], "-i", options.mediaURL, "-threads", accelConfig.encodeThreads + "", ..."number" == typeof options.time && (options.audio || options.video && options.video.transcode) ? [ "-ss", options.time, "-output_ts_offset", options.time ] : [], "-max_muxing_queue_size", "2048", "-ignore_unknown", "-map_metadata", "-1", "-map_chapters", "-1", "-map", "-0:d?", "-map", "-0:t?", ...options.video ? [ "-map", `v:${options.video.id}`, ...options.video.transcode ? [ ...filters().length ? [ "-vf", filters().join(",") ] : [], "-c:v", accelConfig.encoderH264, "-preset:v", accelConfig.videoPreset, "-profile:v", "high", "-tune:v", accelConfig.videoTune, ...accelConfig.noH264Level ? [] : [ "-level", accelConfig.levelH264 ], ...options.video.override && "number" == typeof options.video.override.frameRate ? [ "-vsync", "cfr", "-r:v", options.video.override.frameRate, ..."number" == typeof options.segmentDuration ? [ "-sc_threshold", "0", "-g", options.video.override.frameRate * options.segmentDuration, "-keyint_min", options.video.override.frameRate * options.segmentDuration ] : [] ] : [], ...accelConfig.extraVideoOutputArgs ? accelConfig.extraVideoOutputArgs.map((v => "{bitrate}" === v ? accelConfig.videoBitRate + "" : "{bufsize}" === v ? 2 * accelConfig.videoBitRate + "" : v)) : [] ] : [ "-c:v", "copy", "-force_key_frames:v", "source" ] ] : [ "-map", "-0:v?" ], ...options.audio ? [ "-map", `a:${options.audio.id}`, ...options.audio.transcode ? [ "-c:a", accelConfig.encoderAAC, "-filter:a", "apad", "-async", 1, ...options.audio.override && "number" == typeof options.audio.override.channels ? [ "-ac:a", options.audio.override.channels, "-ab", `${accelConfig.audioBitRate}` ] : [], ...options.audio.override && "number" == typeof options.audio.override.sampleRate ? [ "-ar:a", options.audio.override.sampleRate ] : [] ] : [ "-c:a", "copy", ..."aac" === options.audio.codec ? [ "-bsf:a", "aac_adtstoasc" ] : [] ] ] : [ "-map", "-0:a?" ], ...options.subtitle ? [ "-map", `s:${options.subtitle.id}` ] : [ "-map", "-0:s?" ], ..."number" == typeof options.segmentDuration && (options.audio || options.video && options.video.transcode) ? [ "-frag_duration", Math.floor(1e3 * options.segmentDuration * 1e3) ] : [], ..."number" == typeof options.sequenceNumber && (options.video || options.audio) ? [ "-fragment_index", options.sequenceNumber ] : [], ...options.video ? [ "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov+dash" ] : options.audio ? [ "-movflags", "empty_moov+default_base_moof+delay_moov+dash" ] : [], ...options.video || options.audio ? [ "-use_editlist", "1", "-f", "mp4" ] : options.subtitle ? [ "-f", "webvtt" ] : [] ], 
++        return options.args = [ ...(options.video || {}).transcode && accelConfig.inputArgs ? accelConfig.inputArgs : [], "-fflags", "+genpts", "-noaccurate_seek", "-seek_timestamp", "1", "-copyts", ...options.format && options.format.name.includes("matroska") ? [ "-seek2any", "1" ] : [], ..."number" == typeof options.time ? [ "-ss", options.time ] : [], "-i", options.mediaURL, "-threads", accelConfig.encodeThreads + "", ..."number" == typeof options.time && (options.audio || options.video && options.video.transcode) ? [ "-ss", options.time, "-output_ts_offset", options.time ] : [], "-max_muxing_queue_size", "2048", "-ignore_unknown", "-map_metadata", "-1", "-map_chapters", "-1", "-map", "-0:d?", "-map", "-0:t?", ...options.video ? [ "-map", `v:${options.video.id}`, ...options.video.transcode ? [ ...filters().length ? [ "-vf", filters().join(",") ] : [], "-c:v", accelConfig.encoderH264, "-preset:v", accelConfig.videoPreset, "-profile:v", "high", "-tune:v", accelConfig.videoTune, ...accelConfig.noH264Level ? [] : [ "-level", accelConfig.levelH264 ], ...options.video.override && "number" == typeof options.video.override.frameRate ? [ "-fps_mode", "cfr", "-r:v", options.video.override.frameRate, ..."number" == typeof options.segmentDuration ? [ "-sc_threshold", "0", "-g", options.video.override.frameRate * options.segmentDuration, "-keyint_min", options.video.override.frameRate * options.segmentDuration ] : [] ] : [], ...accelConfig.extraVideoOutputArgs ? accelConfig.extraVideoOutputArgs.map((v => "{bitrate}" === v ? accelConfig.videoBitRate + "" : "{bufsize}" === v ? 2 * accelConfig.videoBitRate + "" : v)) : [] ] : [ "-c:v", "copy", "-force_key_frames:v", "source" ] ] : [ "-map", "-0:v?" ], ...options.audio ? [ "-map", `a:${options.audio.id}`, ...options.audio.transcode ? [ "-c:a", accelConfig.encoderAAC, "-filter:a", "apad", "-async", 1, ...options.audio.override && "number" == typeof options.audio.override.channels ? [ "-ac:a", options.audio.override.channels, "-ab", `${accelConfig.audioBitRate}` ] : [], ...options.audio.override && "number" == typeof options.audio.override.sampleRate ? [ "-ar:a", options.audio.override.sampleRate ] : [] ] : [ "-c:a", "copy", ..."aac" === options.audio.codec ? [ "-bsf:a", "aac_adtstoasc" ] : [] ] ] : [ "-map", "-0:a?" ], ...options.subtitle ? [ "-map", `s:${options.subtitle.id}` ] : [ "-map", "-0:s?" ], ..."number" == typeof options.segmentDuration && (options.audio || options.video && options.video.transcode) ? [ "-frag_duration", Math.floor(1e3 * options.segmentDuration * 1e3) ] : [], ..."number" == typeof options.sequenceNumber && (options.video || options.audio) ? [ "-fragment_index", options.sequenceNumber ] : [], ...options.video ? [ "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov+dash" ] : options.audio ? [ "-movflags", "empty_moov+default_base_moof+delay_moov+dash" ] : [], ...options.video || options.audio ? [ "-use_editlist", "1", "-f", "mp4" ] : options.subtitle ? [ "-f", "webvtt" ] : [] ], 
+         new ffmpeg(options);
+     };
+ }, function(module, exports) {
+@@ -114678,4 +114682,4 @@
+         URL: URL,
+         URLSearchParams: URLSearchParams
+     };
+-} ]);
+\ No newline at end of file
++} ]);
